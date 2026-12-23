@@ -1,7 +1,7 @@
 {
   "name": "coreforge-cf10-db",
-  "version": "1.0.0",
-  "description": "Compile data locally for Cloudflare D1, R2 and PostgreSQL with guided CF-10 DB-Stream setup.",
+  "version": "1.0.1",
+  "description": "Compile data locally for Cloudflare D1, R2 and PostgreSQL with Companion Dashboard, Agent Workload Guide, and free 14-day trial setup.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
     "coreforge-cf10-db": {
