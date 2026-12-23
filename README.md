@@ -1,4 +1,6 @@
 # CF-10 DB-Stream
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-halmaor-coreforge10-db-632c1a93/badge.svg)](https://www.tensorblock.co/mcp/servers/github-halmaor-coreforge10-db-632c1a93)
+
 
 Compile local rows for Cloudflare D1, R2, or PostgreSQL and keep the resulting files on your machine until you choose to deploy them. The wrapper exposes two local MCP tools and requires the separately installed, sealed CF-10 DB-Stream 1.x engine.
 
