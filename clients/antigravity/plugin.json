@@ -1,0 +1,16 @@
+{
+  "name": "coreforge-cf10-db",
+  "version": "1.0.0",
+  "description": "Compile data locally for Cloudflare D1, R2 and PostgreSQL with guided CF-10 DB-Stream setup.",
+  "author": {
+    "name": "CoreForge 10 LLC",
+    "email": "admin@coreforge10.com",
+    "url": "https://coreforge10.com"
+  },
+  "license": "MIT",
+  "displayName": "CF-10 DB-Stream",
+  "logo": "assets/icon.svg",
+  "suggestedPrompts": [
+    "Compile schema-checked local JSONL to Cloudflare D1 SQL"
+  ]
+}

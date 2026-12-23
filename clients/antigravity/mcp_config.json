@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "coreforge-cf10-db": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/cf10-db-mcp-bridge.js"
+      ],
+      "env": {
+        "CF10_AGENT_CLIENT": "gemini-antigravity"
+      }
+    }
+  }
+}

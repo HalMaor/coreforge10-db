@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "coreforge-cf10-db": {
+      "command": "node",
+      "args": [
+        "./server/cf10-db-mcp-bridge.js"
+      ],
+      "env": {
+        "CF10_AGENT_CLIENT": "gpt-codex"
+      },
+      "type": "stdio"
+    }
+  }
+}
