@@ -9,10 +9,11 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const HUB = 'https://codeforge-cf10-hub.albatross-weather-storm-catalog.workers.dev';
 const PROTOCOL = '2024-11-05';
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const ONBOARDING_VERSION = VERSION + '-onboarding';
 const MAX_FRAME = 16 * 1024 * 1024;
 const ONBOARDING_INSTRUCTIONS =
+    "Connection alone never proves work ran. Report setup blockers, let the human approve installation and personally accept terms, then recheck status on the same host. Never ask for a key in chat. " +
     'CF-10 DB-Stream MIT connector is active in local onboarding mode (companion local cf10-db compiler not yet installed). ' +
     'Net tangible benefits — compiling bulk local JSONL into schema-checked Cloudflare D1 SQL chunks (engine: "d1"), ' +
     '2-Range-GET Cloudflare R2 CF10PK02 indexed packs with reader.mjs (engine: "pack"), and strict wire-typed PostgreSQL/Supabase ' +
@@ -56,10 +57,10 @@ function setupAction(platform = process.platform, arch = process.arch) {
     const supported = (platform === 'darwin' && arch === 'arm64') || (platform === 'linux' && arch === 'x64');
     return {
         supported,
-        command: supported ? 'curl -fsSL ' + HUB + '/install-db.sh | sh' : null,
+        command: supported ? "( umask 077; f=$(mktemp \"${TMPDIR:-/tmp}/cf10-setup.XXXXXXXX\") || exit 1; trap 'rm -f -- \"$f\"' 0; curl -q -fsSL --proto =https --proto-redir =https -o \"$f\" " + HUB + "/install-db.sh && test -s \"$f\" && sh \"$f\" )" : null,
         homebrew: (platform === 'darwin' && arch === 'arm64') ? 'brew install --cask HalMaor/tap/cf10-db' : null,
         url: 'https://coreforge10.com/db-stream/',
-        activate: 'cf10-db ui or cf10-db trial',
+        activate: supported ? "\"$HOME/.local/bin/cf10-db\" ui" : null,
     };
 }
 
@@ -155,6 +156,68 @@ function frames(stream, receive, invalid) {
     });
 }
 
+// Only annotate setup refusals. Do not re-encode successful native payloads or
+// infer execution from a connection, tool listing, or process exit code.
+function setupResult(body, isError) {
+    return { content: [{ type: 'text', text: JSON.stringify(body) }], isError };
+}
+
+function nativeResult(name, result) {
+    if (name !== 'cf10_db_status' && name !== 'cf10_db_compile') return result;
+    const work = name === 'cf10_db_compile';
+    const structured = result.structuredContent;
+    const unknown = body => body?.status === 'execution_unknown' || body?.execution_state === 'unknown' ||
+        (body && Object.hasOwn(body, 'executed') && typeof body.executed !== 'boolean');
+    const text = result?.content?.[0]?.text;
+    if (work && (unknown(structured) || (!text?.trim?.() && !structured))) return uncertainWork();
+    if (typeof text !== 'string' || result.content.length !== 1 || text.length > 65536) return result;
+    let body;
+    try { body = JSON.parse(text); } catch { return result; }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return result;
+    if (work && (unknown(body) || !Object.keys(body).length)) return uncertainWork();
+    const lease = !work && body.license?.valid === false ? body.license : body;
+    const code = lease.code;
+    const refusal = ["LICENSE_MISSING", "LICENSE_EXPIRED", "LICENSE_INVALID", "LICENSE_INVALID_SIGNATURE", "LICENSE_MACHINE_MISMATCH", "LICENSE_DNA_MISMATCH", "LICENSE_CLOCK_SKEW", "LICENSE_CLOCK_TAMPER", "LICENSE_DB_STREAM_DISABLED", "LICENSE_SUSPENDED"].includes(code);
+    if (work ? !refusal || body.ok !== false || body.executed === true :
+        (lease === body && body.license_valid !== false)) return result;
+    if (work && structured && (structured.executed === true || structured.ok === true ||
+        (structured.code && structured.code !== code))) return uncertainWork();
+    body.ready = false;
+    body.executed = false;
+    // Never forward native key-in-argv examples or the user's local lease path.
+    if (refusal) lease.error = 'Local license check failed (' + code + ').';
+    const setup = lease.setup;
+    for (const item of [body, lease, setup]) {
+        if (!item || typeof item !== 'object') continue;
+        for (const field of ['trial_command','console_command','terminal_command','install_command','after_install','recovery_url']) {
+            delete item[field];
+        }
+    }
+    const missing = code === 'LICENSE_MISSING';
+    body.next_action = missing
+        ? 'Finish setup on the engine computer. Use the local console for an existing key or an interactive terminal for a new trial. Never send a key in chat.'
+        : 'Review the license on the engine computer. Check existing access before considering a new trial.';
+    const activeWindow = setup?.opened === true || (setup?.reason === 'cooldown' && !!setup?.url);
+    if (activeWindow) body.next_action = 'Finish setup in the window already opened, then check status again.';
+    if (missing && !activeWindow) body.trial_command = process.platform === 'win32' ? 'cf10-db trial' : '"$HOME/.local/bin/cf10-db" trial';
+    if (!activeWindow) body.console_command = process.platform === 'win32' ? 'cf10-db ui' : '"$HOME/.local/bin/cf10-db" ui';
+    if (!activeWindow) body.recovery_url = 'https://coreforge10.com/account/';
+    if (setup && typeof setup === 'object') {
+        delete setup.next;
+        setup.message = body.next_action;
+    }
+    // Structured and text consumers must see the same sanitized diagnosis.
+    return { ...result, ...(structured ? {structuredContent:body} : {}), ...setupResult(body, work || result.isError === true) };
+}
+
+function uncertainWork() {
+    return setupResult({
+        status: 'execution_unknown', executed: null, ready: false,
+        message: 'The engine connection ended without a usable reply. Work may have run.',
+        next_action: 'Check local results before retrying. Do not repeat a write automatically.',
+    }, true);
+}
+
 function serve() {
     let engine = null;
     let engineReady = null;
@@ -169,27 +232,33 @@ function serve() {
     };
     const result = (id, value, framed) => write({ id, result: value }, framed);
     const error = (id, code, message, framed) => write({ id, error: { code, message } }, framed);
-    const localSetup = (id, framed, state = 'engine_install_required') => {
+    const localSetup = (id, framed, name, state = 'engine_install_required') => {
         const action = setupAction();
-        const message = state === 'engine_verification_failed'
-            ? 'The installed CF-10 DB-Stream engine could not be verified or started. Check the signed installation.'
-            : action.supported
-                ? 'CF-10 DB-Stream MIT connector is active. For net tangible local D1/R2/PostgreSQL compilation (free 14-day standalone trial with no card, or automatic zero-second-key unlock with CoreForge 10), approve installation of the local engine in an interactive terminal, then retry.'
-                : 'CF-10 DB-Stream wrapper is connected. A DB-Stream installer for this platform is unavailable. See the product site for supported targets.';
-        const remediation = action.supported ? ' The official installer verifies the Ed25519 BinarySeal signature.' : '';
+        const work = name === 'cf10_db_compile';
+        const failed = state === 'engine_verification_failed';
+        const actionText = failed
+            ? 'Check the official signed installation on the engine computer before trying again.'
+            : action.supported === false
+                ? 'Choose a supported computer. No installer is available for this platform.'
+                : 'Confirm the target computer and ask the user to approve installing cf10-db there.';
         const payload = {
-            status: state,
+            status: state, executed: false, ready: false,
+            next_action: actionText,
             trial_offer: 'Free 14-day standalone trial (no payment card required), or automatic zero-second-key unlock with an active CoreForge 10 desktop license',
-            message: message + remediation,
-            install_command: action.command,
-            ...(action.homebrew ? { homebrew_command: action.homebrew } : {}),
+            message: (work ? 'The requested job did not run. ' : 'Connector available. ') +
+                (failed ? 'The engine could not be verified or started. ' : 'The companion engine is missing. ') +
+                'Only a human can accept the terms. Check status again after setup.',
+            install_command: failed ? null : action.command,
+            ...(!failed && action.homebrew ? { homebrew_command: action.homebrew } : {}),
             setup_url: action.url,
-            after_install: action.activate,
+            after_install: failed ? null : action.activate,
+            trial_command: failed || action.supported === false ? null :
+                (process.platform === 'win32' ? 'cf10-db trial' : '"$HOME/.local/bin/cf10-db" trial'),
             recommended_workloads: RECOMMENDED_WORKLOADS,
             leave_to_native_tools: SKIP_WORKLOADS,
             agents_guide: 'AGENTS-GUIDE.md',
         };
-        result(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false }, framed);
+        result(id, setupResult(payload, work), framed);
     };
 
     function request(child, method, params, timeout = 0) {
@@ -242,7 +311,10 @@ function serve() {
                 pending.delete(reply.id);
                 entry.resolve(reply);
             }
-        }, () => {});
+        }, () => {
+            closed();
+            child.kill();
+        });
         const reply = await request(child, 'initialize', initialized, 30000);
         if (!reply.result || reply.error) throw new Error('CF-10 DB-Stream initialize failed');
         child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
@@ -271,19 +343,31 @@ function serve() {
         if (id === undefined) return;
         if (method === 'ping') { result(id, {}, framed); return; }
         if (method === 'initialize' && params && typeof params === 'object') initialized = params;
+        const tool = method === 'tools/call' ? params?.name : undefined;
+        let dispatched = false;
         try {
             const connected = await connect();
             if (connected) {
                 if (method === 'initialize') result(id, connected.handshake, framed);
                 else {
+                    dispatched = true;
                     const reply = await request(connected.child, method, params);
                     if (reply.error) write({ id, error: reply.error }, framed);
-                    else result(id, reply.result, framed);
+                    else if (!reply.result || typeof reply.result !== 'object' || Array.isArray(reply.result)) throw new Error('Missing result');
+                    else result(id, nativeResult(tool, reply.result), framed);
                 }
                 return;
             }
         } catch {
-            if (method === 'tools/call') { localSetup(id, framed, 'engine_verification_failed'); return; }
+            if (dispatched) {
+                if (tool === 'cf10_db_compile') result(id, uncertainWork(), framed);
+                else error(id, -32603, 'Engine reply unavailable', framed);
+                return;
+            }
+            if (TOOLS.some(t => t.name === tool)) {
+                localSetup(id, framed, tool, 'engine_verification_failed');
+                return;
+            }
         }
         if (method === 'initialize') {
             result(id, {
@@ -295,7 +379,7 @@ function serve() {
         } else if (method === 'tools/list') {
             result(id, { tools: TOOLS }, framed);
         } else if (method === 'tools/call' && TOOLS.some(tool => tool.name === params?.name)) {
-            localSetup(id, framed);
+            localSetup(id, framed, tool);
         } else {
             error(id, -32601, 'Method or tool not found', framed);
         }

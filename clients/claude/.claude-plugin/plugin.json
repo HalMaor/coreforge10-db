@@ -1,6 +1,6 @@
 {
   "name": "coreforge-cf10-db",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Compile data locally for Cloudflare D1, R2 and PostgreSQL with Companion Dashboard, Agent Workload Guide, and free 14-day trial setup.",
   "author": {
     "name": "CoreForge 10 LLC",
